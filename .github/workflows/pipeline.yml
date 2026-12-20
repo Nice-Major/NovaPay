@@ -17,12 +17,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout full history (required for Gitleaks history scan)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.14'
           cache: pip
@@ -41,11 +41,14 @@ jobs:
       - name: "Gate 2: Unit tests"
         run: python -m unittest discover -s tests -v
 
-      # Gate 3: SAST (blocking Semgrep CLI)
+      # Gate 3: SAST (blocking Semgrep CLI via official container, decoupled from runner Python version)
       - name: "Gate 3: SAST (Semgrep)"
         run: |
-          python -m pip install semgrep==1.116.0
-          semgrep scan --config p/python --config p/secrets --error --metrics=off app.py services scripts
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -w /src \
+            semgrep/semgrep:1.190.0 \
+            semgrep scan --config p/python --config p/secrets --error --metrics=off app.py services scripts
 
       # Gate 4: Dependency vulnerability scan (blocks on HIGH/CRITICAL)
       - name: "Gate 4: Dependency scan (Trivy fs)"
@@ -129,10 +132,10 @@ jobs:
           --health-retries 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.14'
           cache: pip
@@ -213,10 +216,10 @@ jobs:
       id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Configure AWS credentials with OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}

@@ -13,4 +13,4 @@ __all__ = ["app", "lambda_handler"]
 if __name__ == "__main__":
     import os
 
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")))
+    app.run(host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8080")))
