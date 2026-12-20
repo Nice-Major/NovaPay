@@ -7,7 +7,8 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt \
+    && rm -rf /opt/venv/bin/pip* /opt/venv/lib/python*/site-packages/pip*
 
 # Stage 2: Minimal, hardened, non-root production runtime with Gunicorn + HEALTHCHECK.
 FROM python:3.14-slim AS runtime
@@ -19,8 +20,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Create deterministic numeric non-root user (UID/GID 10001) with nologin shell.
-RUN groupadd --gid 10001 app \
+# Apply OS security patches over HTTPS, strip unneeded runtime pip, and create UID/GID 10001.
+RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::https::Timeout=15 -o Acquire::Retries=1 update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* /usr/local/bin/pip* /usr/local/lib/python*/site-packages/pip* \
+    && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin app
 
 COPY --from=builder --chown=10001:10001 /opt/venv /opt/venv
