@@ -57,6 +57,8 @@ Resources:
           Value: NovaPay
         - Key: Environment
           Value: staging
+
+  RuntimeSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
       Description: Placeholder for NovaPay runtime configuration; no credentials committed.
