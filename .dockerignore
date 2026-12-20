@@ -1,0 +1,33 @@
+# Version control, CI, and local environments
+.git
+.gitignore
+.github
+.gitleaks.toml
+.venv*
+.pytest_cache
+.aws-sam
+.sam-cache
+__pycache__
+*.py[cod]
+.env*
+
+# Non-runtime directories (IaC, docs, frontend shell, local scripts, monitoring, tests)
+infra
+docs
+apps
+scripts
+monitoring
+tests
+
+# Presentation, documentation, and local orchestration artifacts
+*.md
+*.pptx
+*.ps1
+*.tfstate*
+*.tfvars
+LICENSE
+Makefile
+build_presentation.py
+docker-compose.yml
+samconfig.toml*
+template.yaml

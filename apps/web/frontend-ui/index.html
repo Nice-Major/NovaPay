@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NovaPay Wallet Client Demo</title>
+    <style>
+      body { font-family: system-ui, -apple-system, Arial, sans-serif; margin: 2rem; background: #f4f7fb; color: #0f172a; }
+      .card { max-width: 780px; margin: auto; background: #ffffff; border-radius: 12px; padding: 1.5rem 1.75rem; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08); }
+      h1 { margin-top: 0; font-size: 1.5rem; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+      label { display: flex; flex-direction: column; font-size: 0.85rem; font-weight: 600; gap: 0.3rem; }
+      input, select { padding: 0.55rem 0.65rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.95rem; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 1rem 0; }
+      button { background: #1d4ed8; color: #ffffff; border: none; border-radius: 8px; padding: 0.65rem 1rem; cursor: pointer; font-weight: 600; }
+      button.secondary { background: #0f766e; }
+      button.warn { background: #b45309; }
+      .meta { font-size: 0.85rem; color: #475569; margin-bottom: 0.5rem; font-family: ui-monospace, Consolas, monospace; }
+      pre { background: #eef2ff; padding: 1rem; border-radius: 8px; overflow: auto; font-size: 0.88rem; }
+      .note { font-size: 0.82rem; color: #475569; background: #f8fafc; border-left: 3px solid #1d4ed8; padding: 0.6rem 0.8rem; border-radius: 4px; margin-bottom: 1rem; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>NovaPay Wallet Client (CORS &amp; Idempotency Demo)</h1>
+      <div class="note">
+        Serve this page from an allowlisted local origin (e.g., <code>python -m http.server 3000 --directory apps/web/frontend-ui</code> and open <code>http://localhost:3000</code>). Opening via <code>file://</code> sends <code>Origin: null</code>, which the API intentionally blocks.
+      </div>
+
+      <div class="grid">
+        <label>
+          API Base URL
+          <input id="apiBase" type="url" value="http://localhost:8080" />
+        </label>
+        <label>
+          Synthetic Wallet
+          <select id="walletId">
+            <option value="demo-001">demo-001 (Tier 2, Active)</option>
+            <option value="demo-002">demo-002 (Tier 1, Active)</option>
+            <option value="demo-003">demo-003 (Tier 1, CBN PND)</option>
+          </select>
+        </label>
+        <label>
+          Debit Amount (kobo)
+          <input id="amountKobo" type="number" min="100" step="100" value="100000" />
+        </label>
+        <label>
+          Channel
+          <select id="channel">
+            <option value="nibss_nip">nibss_nip (CBN tiered fee)</option>
+            <option value="ussd">ussd (*894# capped)</option>
+            <option value="internal">internal (zero fee)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="loadWallet">GET Balance (Cached 5s)</button>
+        <button id="loadConsistent" class="secondary">GET Balance (Consistent)</button>
+        <button id="sendDebit" class="warn">POST Debit (New Key)</button>
+        <button id="retryDebit" class="secondary">Retry Same Idempotency-Key</button>
+      </div>
+
+      <div id="meta" class="meta">Headers: —</div>
+      <pre id="output">Waiting for wallet request...</pre>
+    </div>
+
+    <script>
+      let lastIdempotencyKey = 'web-demo-' + Date.now();
+
+      function apiBase() {
+        return document.getElementById('apiBase').value.trim().replace(/\/+$/, '');
+      }
+
+      function selectedWallet() {
+        return document.getElementById('walletId').value;
+      }
+
+      function renderResult(status, headers, payload) {
+        const meta = document.getElementById('meta');
+        const output = document.getElementById('output');
+        meta.textContent =
+          'HTTP ' + status +
+          ' | X-Request-Id: ' + (headers.get('X-Request-Id') || 'n/a') +
+          ' | X-Cache: ' + (headers.get('X-Cache') || 'n/a') +
+          ' | X-Idempotent-Replay: ' + (headers.get('X-Idempotent-Replay') || 'n/a');
+        output.textContent = JSON.stringify(payload, null, 2);
+      }
+
+      async function fetchBalance(consistent) {
+        const suffix = consistent ? '?consistent=true' : '';
+        try {
+          const response = await fetch(apiBase() + '/wallets/' + encodeURIComponent(selectedWallet()) + suffix);
+          const data = await response.json();
+          renderResult(response.status, response.headers, data);
+        } catch (error) {
+          document.getElementById('meta').textContent = 'Network / CORS Error';
+          document.getElementById('output').textContent =
+            'Request failed. Verify NovaPay is running on port 8080 and this page is served from an allowlisted origin (http://localhost:3000).';
+        }
+      }
+
+      async function submitDebit(reuseKey) {
+        if (!reuseKey) {
+          lastIdempotencyKey = 'web-demo-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+        }
+        const amountKobo = Number.parseInt(document.getElementById('amountKobo').value, 10);
+        const channel = document.getElementById('channel').value;
+        try {
+          const response = await fetch(
+            apiBase() + '/wallets/' + encodeURIComponent(selectedWallet()) + '/debits',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Idempotency-Key': lastIdempotencyKey,
+              },
+              body: JSON.stringify({
+                amount_kobo: amountKobo,
+                channel: channel,
+                reference: lastIdempotencyKey,
+              }),
+            }
+          );
+          const data = await response.json();
+          renderResult(response.status, response.headers, data);
+        } catch (error) {
+          document.getElementById('meta').textContent = 'Network / CORS Error';
+          document.getElementById('output').textContent =
+            'POST debit failed. Confirm CORS_ALLOWED_ORIGINS includes this origin and the API is running.';
+        }
+      }
+
+      document.getElementById('loadWallet').addEventListener('click', () => fetchBalance(false));
+      document.getElementById('loadConsistent').addEventListener('click', () => fetchBalance(true));
+      document.getElementById('sendDebit').addEventListener('click', () => submitDebit(false));
+      document.getElementById('retryDebit').addEventListener('click', () => submitDebit(true));
+    </script>
+  </body>
+</html>

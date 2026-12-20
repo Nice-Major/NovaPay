@@ -1,0 +1,56 @@
+name: Terraform IaC Drift Detection
+
+# Daily scheduled drift detection against AWS staging using short-lived GitHub OIDC credentials.
+# Exit code 0 = in sync, 2 = infrastructure drift detected (alerts ops), 1 = error.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  detect-drift:
+    name: Terraform Plan Drift Check
+    if: vars.AWS_REGION != ''
+    runs-on: ubuntu-24.04
+    environment: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.5'
+          terraform_wrapper: false
+
+      - name: Initialize Terraform
+        run: terraform -chdir=infra/terraform init -input=false
+
+      - name: Detect infrastructure drift (terraform plan -detailed-exitcode)
+        id: drift
+        run: |
+          set +e
+          terraform -chdir=infra/terraform plan -detailed-exitcode -no-color -input=false -var="aws_region=${{ vars.AWS_REGION }}" -var="environment=staging"
+          code=$?
+          set -e
+          echo "exit_code=${code}" >> "${GITHUB_OUTPUT}"
+          if [ "${code}" -eq 0 ]; then
+            echo "No infrastructure drift detected." >> "${GITHUB_STEP_SUMMARY}"
+          elif [ "${code}" -eq 2 ]; then
+            echo "## Infrastructure Drift Detected" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Live AWS resources diverged from \`infra/terraform/\`. Review the plan output and reconcile via PR (never patch manually in console)." >> "${GITHUB_STEP_SUMMARY}"
+            exit 2
+          else
+            echo "Terraform plan failed with exit code ${code}." >> "${GITHUB_STEP_SUMMARY}"
+            exit "${code}"
+          fi

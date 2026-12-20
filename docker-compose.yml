@@ -1,0 +1,82 @@
+services:
+  localstack:
+    # Pinned 4.x image runs at $0/month locally; set LOCALSTACK_AUTH_TOKEN in .env if using LocalStack Hobby unified image.
+    image: localstack/localstack:4.14.0
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: "dynamodb,secretsmanager,kms,logs,sts,iam,ec2,cloudwatch"
+      AWS_DEFAULT_REGION: "${AWS_REGION:-eu-west-1}"
+      LOCALSTACK_AUTH_TOKEN: "${LOCALSTACK_AUTH_TOKEN:-}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  novapay-seed:
+    build: .
+    command: ["python", "/app/scripts/seed_dynamodb.py"]
+    depends_on:
+      localstack:
+        condition: service_healthy
+    volumes:
+      - ./scripts:/app/scripts:ro
+    environment:
+      AWS_REGION: "${AWS_REGION:-eu-west-1}"
+      AWS_ACCESS_KEY_ID: "${LOCALSTACK_ACCESS_KEY:-localstack}"
+      AWS_SECRET_ACCESS_KEY: "${LOCALSTACK_SECRET_KEY:-localstack}"
+      DYNAMODB_ENDPOINT_URL: "http://localstack:4566"
+      WALLET_TABLE_NAME: "novapay-wallets"
+      IDEMPOTENCY_TABLE_NAME: "novapay-idempotency"
+    restart: "no"
+
+  novapay-api:
+    build: .
+    depends_on:
+      novapay-seed:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080"
+    environment:
+      APP_VERSION: "local"
+      APP_ENV: "development"
+      AWS_REGION: "${AWS_REGION:-eu-west-1}"
+      AWS_ACCESS_KEY_ID: "${LOCALSTACK_ACCESS_KEY:-localstack}"
+      AWS_SECRET_ACCESS_KEY: "${LOCALSTACK_SECRET_KEY:-localstack}"
+      DYNAMODB_ENDPOINT_URL: "http://localstack:4566"
+      WALLET_TABLE_NAME: "novapay-wallets"
+      IDEMPOTENCY_TABLE_NAME: "novapay-idempotency"
+      WALLET_CACHE_TTL_SECONDS: "5"
+      CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    depends_on:
+      - novapay-api
+      - alertmanager
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--web.enable-lifecycle"
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"

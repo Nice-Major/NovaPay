@@ -1,0 +1,163 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: NovaPay wallet staging proof of concept
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Timeout: 10
+    MemorySize: 256
+    Environment:
+      Variables:
+        APP_VERSION: !Ref AppVersion
+
+Parameters:
+  AppVersion:
+    Type: String
+    Default: local
+
+Resources:
+  WalletTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: wallet_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: wallet_id
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Application
+          Value: NovaPay
+        - Key: Environment
+          Value: staging
+
+  IdempotencyTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: idempotency_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: idempotency_key
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Application
+          Value: NovaPay
+        - Key: Environment
+          Value: staging
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Placeholder for NovaPay runtime configuration; no credentials committed.
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: bootstrap_value
+        ExcludePunctuation: true
+        PasswordLength: 32
+      Tags:
+        - Key: Application
+          Value: NovaPay
+        - Key: Environment
+          Value: staging
+
+  WalletFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          WALLET_TABLE_NAME: !Ref WalletTable
+          IDEMPOTENCY_TABLE_NAME: !Ref IdempotencyTable
+      Policies:
+        - Statement:
+            - Sid: WalletTableReadDebitAndHealthCheck
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:DescribeTable
+              Resource: !GetAtt WalletTable.Arn
+            - Sid: IdempotencyTableAtomicLock
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt IdempotencyTable.Arn
+            - Sid: WriteFunctionLogs
+              Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-WalletFunction-*:*
+            - Sid: ReadRuntimeSecret
+              Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+              Resource: !Ref RuntimeSecret
+      Events:
+        Health:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: get
+        Ready:
+          Type: Api
+          Properties:
+            Path: /ready
+            Method: get
+        Version:
+          Type: Api
+          Properties:
+            Path: /version
+            Method: get
+        Metrics:
+          Type: Api
+          Properties:
+            Path: /metrics
+            Method: get
+        Wallet:
+          Type: Api
+          Properties:
+            Path: /wallets/{wallet_id}
+            Method: get
+        WalletOptions:
+          Type: Api
+          Properties:
+            Path: /wallets/{wallet_id}
+            Method: options
+        WalletDebit:
+          Type: Api
+          Properties:
+            Path: /wallets/{wallet_id}/debits
+            Method: post
+        WalletDebitOptions:
+          Type: Api
+          Properties:
+            Path: /wallets/{wallet_id}/debits
+            Method: options
+
+Outputs:
+  ApiUrl:
+    Description: Staging API URL
+    Value: !Sub https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/
+  WalletTableName:
+    Description: DynamoDB wallet table
+    Value: !Ref WalletTable
+  IdempotencyTableName:
+    Description: DynamoDB idempotency table
+    Value: !Ref IdempotencyTable

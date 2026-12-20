@@ -1,0 +1,36 @@
+groups:
+  - name: novapay-wallet-slo
+    rules:
+      - alert: NovaPayHighErrorRate
+        expr: |
+          (
+            rate(novapay_http_errors_total[5m])
+            /
+            clamp_min(rate(novapay_http_requests_total[5m]), 1e-9)
+          ) > 0.05
+          and
+          increase(novapay_http_requests_total[5m]) >= 10
+        for: 5m
+        labels:
+          severity: critical
+          service: novapay-wallet
+          runbook: RUNBOOK.md
+        annotations:
+          summary: "NovaPay HTTP error rate exceeded 5% over 5 minutes"
+          description: >-
+            NovaPay wallet API error ratio is {{ $value | humanizePercentage }}
+            (threshold: 5% for 5m). Check /ready, DynamoDB health, structured JSON logs,
+            and follow RUNBOOK.md immediately.
+
+      - alert: NovaPayServiceDown
+        expr: up{job="novapay-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: novapay-wallet
+          runbook: RUNBOOK.md
+        annotations:
+          summary: "NovaPay wallet API target is unreachable"
+          description: >-
+            Prometheus has been unable to scrape novapay-api:8080/metrics for 1 minute.
+            Inspect container health and LocalStack/DynamoDB dependency status.
