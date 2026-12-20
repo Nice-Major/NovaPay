@@ -112,24 +112,16 @@ jobs:
             zricethezav/gitleaks:v8.24.2 \
             detect --source /repo --config /repo/.gitleaks.toml --redact --exit-code 1
 
-  # Gate 8: End-to-end LocalStack staging verification ($0/month on every PR & push)
+  # Gate 8: End-to-end DynamoDB staging verification ($0/month, zero auth-token on every PR & push)
   localstack-staging-verify:
-    name: "Gate 8: LocalStack Staging E2E Verification"
+    name: "Gate 8: Staging E2E Verification (DynamoDB + Hardened Container)"
     needs: quality-and-security
     runs-on: ubuntu-24.04
     services:
-      localstack:
-        image: localstack/localstack:4.14.0
+      dynamodb-local:
+        image: amazon/dynamodb-local:2.5.4
         ports:
-          - 4566:4566
-        env:
-          SERVICES: dynamodb
-          AWS_DEFAULT_REGION: eu-west-1
-        options: >-
-          --health-cmd "curl -fsS http://localhost:4566/_localstack/health"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
+          - 8000:8000
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -143,19 +135,26 @@ jobs:
       - name: Install runtime dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Bootstrap and seed LocalStack DynamoDB tables
+      - name: Wait for DynamoDB Local and bootstrap/seed tables
         env:
           AWS_REGION: eu-west-1
-          AWS_ACCESS_KEY_ID: localstack
-          AWS_SECRET_ACCESS_KEY: localstack
-          DYNAMODB_ENDPOINT_URL: http://localhost:4566
+          AWS_ACCESS_KEY_ID: localtest
+          AWS_SECRET_ACCESS_KEY: localtest
+          DYNAMODB_ENDPOINT_URL: http://127.0.0.1:8000
           WALLET_TABLE_NAME: novapay-wallets
           IDEMPOTENCY_TABLE_NAME: novapay-idempotency
-        run: python scripts/seed_dynamodb.py
-
-      - name: Build and run hardened container against LocalStack DynamoDB
         run: |
-          docker build -t novapay-wallet:localstack-test .
+          for i in $(seq 1 20); do
+            if bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000' 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          python scripts/seed_dynamodb.py
+
+      - name: Build and run hardened container against DynamoDB Local
+        run: |
+          docker build -t novapay-wallet:e2e-test .
           docker run -d --name novapay-e2e \
             --network host \
             --read-only \
@@ -164,12 +163,12 @@ jobs:
             --security-opt no-new-privileges:true \
             -e APP_VERSION="${{ github.sha }}" \
             -e AWS_REGION=eu-west-1 \
-            -e AWS_ACCESS_KEY_ID=localstack \
-            -e AWS_SECRET_ACCESS_KEY=localstack \
-            -e DYNAMODB_ENDPOINT_URL=http://127.0.0.1:4566 \
+            -e AWS_ACCESS_KEY_ID=localtest \
+            -e AWS_SECRET_ACCESS_KEY=localtest \
+            -e DYNAMODB_ENDPOINT_URL=http://127.0.0.1:8000 \
             -e WALLET_TABLE_NAME=novapay-wallets \
             -e IDEMPOTENCY_TABLE_NAME=novapay-idempotency \
-            novapay-wallet:localstack-test
+            novapay-wallet:e2e-test
 
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8080/health >/dev/null; then
